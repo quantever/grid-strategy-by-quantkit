@@ -1,0 +1,76 @@
+name: Sync Docker Hub overview
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dockerhub-overview
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'quantever/grid-strategy-by-quantkit' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Prepare overview from README.md
+        shell: python
+        run: |
+          import os
+          import re
+          from pathlib import Path
+          from urllib.parse import urlsplit
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          page = f"https://github.com/{repo}/blob/main/"
+          raw = f"https://raw.githubusercontent.com/{repo}/main/"
+
+          def link(match):
+              label, target = match.groups()
+              if urlsplit(target).scheme:
+                  return match.group()
+              path = target.split("#", 1)[0] or "README.md"
+              if not Path(path).is_file():
+                  raise ValueError(f"Missing README target: {path}")
+              base = raw if label.startswith("!") else page
+              return label + "(" + base + (path + target if target.startswith("#") else target) + ")"
+
+          def steps(match):
+              labels = re.findall(r'\["([^"]+)"\]', match[1])
+              if not labels:
+                  raise ValueError("Expected labeled steps in README flowchart")
+              return "**" + " → ".join(labels) + "**"
+
+          text = Path("README.md").read_text()
+          text = re.sub(r"<details>\s*<summary><strong>Contents</strong></summary>.*?</details>\s*", "", text, flags=re.S)
+          text = re.sub(r"```mermaid\n(.*?)```", steps, text, flags=re.S)
+          text = re.sub(r"(!?\[[^\]\n]*\])\(([^)\n]+)\)", link, text)
+          Path("overview.md").write_text(text)
+
+      - name: Check Docker Hub credentials
+        env:
+          HUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "$HUB_USER" ] || [ -z "$HUB_TOKEN" ]; then
+            echo "::error::Set DOCKERHUB_USERNAME and DOCKERHUB_TOKEN in Actions secrets, then run this workflow manually."
+            echo "Docker Hub sync skipped. Configure the two repository secrets and run again." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Publish overview
+        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: quantkit/grid_strategy_by_quantkit
+          readme-filepath: ./overview.md

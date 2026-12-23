@@ -1,0 +1,8 @@
+/.env
+/.env.pending.*
+/runtime/
+/backups/
+/remote_logs/
+*.tar
+*.tar.sha256
+/SHA256SUMS
